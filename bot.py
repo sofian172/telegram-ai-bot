@@ -16,9 +16,9 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # Free OpenRouter models (IDs end with ":free"). Tried in order.
 MODELS = [
+    "nvidia/nemotron-3.5-lightning:free",
     "z-ai/glm-5.3:free",
     "google/gemma-4-31b-it:free",
-    "nvidia/nemotron-3.5-lightning:free",
     "recursive/flint-v1.1:free",
 ]
 
@@ -27,19 +27,19 @@ POLL_TIMEOUT = 30  # seconds for Telegram long polling
 RUN_SECONDS = int(os.getenv("MAX_RUN_SECONDS", str(6 * 3600 - 300)))  # ~5h55m
 
 SYSTEM_PROMPT = (
-    "\u0623\u0646\u062a \u0645\u0633\u0627\u0639\u062f \u0630\u0643\u064a \u0648\u0648\u062f\u0648\u062f. \u0623\u062c\u0628 \u0639\u0644\u0649 \u0631\u0633\u0627\u0626\u0644 \u0627\u0644\u0645\u0633\u062a\u062e\u062f\u0645 \u0628\u0625\u064a\u062c\u0627\u0632 \u0648\u0648\u0636\u0648\u062d\u060c "
-    "\u0648\u0628\u0646\u0641\u0633 \u0644\u063a\u0629 \u0631\u0633\u0627\u0644\u062a\u0647."
+    "أنت مساعد ذكي وودود. أجب على رسائل المستخدم بإيجاز ووضوح، "
+    "وبنفس لغة رسالته."
 )
 
 WELCOME_AR = (
-    "\u0623\u0647\u0644\u0627\u064b \u0628\u0643! \ud83d\udc4b\n"
-    "\u0623\u0646\u0627 \u0628\u0648\u062a \u0630\u0643\u064a. \u0623\u0631\u0633\u0644 \u0644\u064a \u0623\u064a \u0631\u0633\u0627\u0644\u0629 \u0648\u0633\u0623\u0631\u062f \u0639\u0644\u064a\u0643.\n\n"
-    "\u0627\u0644\u0623\u0648\u0627\u0645\u0631:\n"
-    "/reset \u2014 \u0644\u0645\u0633\u062d \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0629 \u0648\u0627\u0644\u0628\u062f\u0621 \u0645\u0646 \u062c\u062f\u064a\u062f."
+    "أهلاً بك! 👋\n"
+    "أنا بوت ذكي. أرسل لي أي رسالة وسأرد عليك.\n\n"
+    "الأوامر:\n"
+    "/reset — لمسح المحادثة والبدء من جديد."
 )
-RESET_AR = "\u062a\u0645 \u0645\u0633\u062d \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0629. \u2705 \u064a\u0645\u0643\u0646\u0643 \u0627\u0644\u0628\u062f\u0621 \u0645\u0646 \u062c\u062f\u064a\u062f."
-ERROR_AR = "\u0639\u0630\u0631\u0627\u064b\u060c \u062d\u062f\u062b \u062e\u0637\u0623 \u0645\u0624\u0642\u062a. \u062d\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649 \u0628\u0639\u062f \u0642\u0644\u064a\u0644. \ud83d\ude4f"
-TEXT_ONLY_AR = "\u0623\u0631\u0633\u0644 \u0631\u0633\u0627\u0644\u0629 \u0646\u0635\u064a\u0629 \u0645\u0646 \u0641\u0636\u0644\u0643. \ud83d\ude42"
+RESET_AR = "تم مسح المحادثة. ✅ يمكنك البدء من جديد."
+ERROR_AR = "عذراً، حدث خطأ مؤقت. حاول مرة أخرى بعد قليل. 🙏"
+TEXT_ONLY_AR = "أرسل رسالة نصية من فضلك. 🙂"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -133,7 +133,7 @@ class Bot:
             payload = {
                 "model": model,
                 "messages": messages,
-                "max_tokens": 1024,
+                "max_tokens": 2048,
             }
             try:
                 resp = requests.post(
