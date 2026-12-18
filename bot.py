@@ -558,8 +558,8 @@ class Bot:
 
     def ask_ai(self, chat_id, user_text, cancel, status):
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-        with self.chat_locks[chat_id]:
-            messages.extend(list(self.history[chat_id]))
+        # lock is already held by the caller (process_chat worker)
+        messages.extend(list(self.history[chat_id]))
         messages.append({"role": "user", "content": user_text})
 
         status["step"] = "أفكر..."
