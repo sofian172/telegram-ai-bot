@@ -489,7 +489,8 @@ class Bot:
         msg_id = self.send_message_id(chat_id, text, reply_markup=kb(rows))
 
         decided = False
-        while not decided and not cancel.is_set():
+        deadline = time.monotonic() + 120
+        while not decided and not cancel.is_set() and time.monotonic() < deadline:
             if ev.wait(1.0):
                 decided = True
         decision = info.get("decision")
