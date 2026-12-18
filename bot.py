@@ -2,7 +2,8 @@
 
 Runs inside GitHub Actions via long polling (getUpdates) - no public server.
 Enhanced with inline keyboards (colored buttons), commands, typing indicator,
-a thinking spinner with a stop button, and tool calling.
+a thinking spinner with a stop button, tool calling, a choice-driven menu,
+and a colored approval gate before non-safe tool execution.
 """
 
 import json
@@ -33,19 +34,20 @@ SYSTEM_PROMPT = (
     "أنت مساعد ذكي وودود (وكيل AI). يمكنك استخدام الأدوات المتاحة عندما تكون مفيدة: "
     "توليد صور، تشغيل كود، حسابات، جلب صفحات، بحث، وقت. "
     "أجب على رسائل المستخدم بإيجاز ووضوح، وبنفس لغة رسالته. "
-    "عند استخدام أداة، اشرح brièvement ما تفعل."
+    "عند استخدام أداة، اشرح brièvement ما تفعل. "
+    "إذا رفض المستخدم إجراءً، احترم ذلك وأجب بديلًا مفيدًا."
 )
 
 WELCOME_AR = (
     "أهلاً بك! 👋\n"
-    "أنا بوت ذكي (وكيل). أرسل لي أي رسالة أو استخدم الأزرار أدناه.\n\n"
+    "أنا بوت ذكي (وكيل). استخدم الأزرار أدناه أو أرسل أي رسالة.\n\n"
     "الأوامر:\n"
     "/start — ترحيب\n"
     "/menu — القائمة الرئيسية\n"
     "/reset — مسح المحادثة\n"
     "/help — المساعدة\n"
     "/image <وصف> — توليد صورة\n"
-    "/code <لغة> — تشغيل كود (أرسل الكود في نفس الرسالة)\n"
+    "/code <لغة> — تشغيل كود\n"
     "/search <استعلام> — بحث\n"
     "/cancel — إيقاف العمل الحالي"
 )
@@ -53,7 +55,9 @@ WELCOME_AR = (
 HELP_AR = (
     "📖 المساعدة\n\n"
     "• أرسل أي نص وسأرد عليك (مع ذاكرة قصيرة).\n"
-    "• أزرار ملونة: أزرق (أساسي)، أخضر (نجاح/تأكيد)، أحمر (خطر/إيقاف).\n"
+    "• الأزرار ملونة: أزرق (أساسي)، أخضر (نجاح/تأكيد)، أحمر (خطر/إيقاف).\n"
+    "• القائمة = أزرار اختيار (وليس أوامر).\n"
+    "• قبل تنفيذ إجراء (صورة/كود/جلب/بحث) أطلب موافقتك بأزرار ملونة.\n"
     "• أثناء «التفكير» يظهر مؤشر دوران (⠋⠙⠹...) مع خطوات، وزر ⏹️ إيقاف.\n"
     "• /reset مسح المحادثة، /menu القائمة، /cancel إيقاف.\n"
     "• /image <وصف> توليد صورة (Pollinations).\n"
@@ -67,8 +71,19 @@ ERROR_AR = "عذراً، حدث خطأ مؤقت. حاول مرة أخرى بعد
 TEXT_ONLY_AR = "أرسل رسالة نصية من فضلك. 🙂"
 STOPPED_AR = "⏹️ تم إيقاف العمل."
 CANCELLED_AR = "⏹️ تم الإلغاء."
+TIMEOUT_AR = "⌛ انتهت مهلة الموافقة. تم الإلغاء."
 
 BRAILLE = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+# Tools that require user approval before execution.
+APPROVAL_REQUIRED = {"run_code", "generate_image", "fetch_url", "web_search"}
+
+APPROVAL_LABELS = {
+    "run_code": ("تشغيل الكود", "✅ تشغيل", "💻"),
+    "generate_image": ("توليد الصورة", "✅ توليد", "🖼️"),
+    "fetch_url": ("جلب الرابط", "✅ جلب", "🌐"),
+    "web_search": ("البحث", "✅ بحث", "🔍"),
+}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("telegram-bot")
@@ -120,7 +135,7 @@ def chunk_text(text, size=4000):
 
 
 def kb(rows):
-    """rows: list of list of button dicts (already with text/callback_data/style)."""
+    """rows: list of list of button dicts."""
     return {"inline_keyboard": rows}
 
 
@@ -145,6 +160,16 @@ class Bot:
         self.chat_locks = defaultdict(threading.Lock)
         self.cancel_events = {}  # chat_id -> threading.Event
         self.processing = set()
+        self.user_mode = {}  # chat_id -> "image"/"code"/"search"/None
+        self.pending_approvals = {}  # chat_id -> info dict
+        self._approval_seq = 0
+        self._approval_lock = threading.Lock()
+        self._compiler_langs = {
+            "python", "py", "javascript", "js", "node", "typescript", "ts",
+            "bash", "sh", "go", "golang", "rust", "rs", "java", "c", "cpp",
+            "c++", "ruby", "rb", "php", "r", "kotlin", "kt", "swift", "lua",
+            "perl", "sql", "powershell", "ps1", "zig",
+        }
 
     # ---------- Telegram ----------
 
@@ -259,6 +284,11 @@ class Bot:
             except (KeyError, IndexError, TypeError):
                 log.warning("OpenRouter %s returned unexpected body", model)
                 continue
+            tc = choice.get("tool_calls")
+            content = choice.get("content")
+            if not tc and (not content or not str(content).strip()):
+                log.warning("OpenRouter %s returned empty, trying next model", model)
+                continue
             log.info("Reply from %s", model)
             return choice
         log.error("All OpenRouter models failed")
@@ -273,7 +303,6 @@ class Bot:
         expr = str(args.get("expression", "")).strip()
         if not expr:
             return "لا توجد عبارة."
-        # safe eval: only math
         import math
         allowed = {k: getattr(math, k) for k in dir(math) if not k.startswith("_")}
         allowed.update({"abs": abs, "round": round, "min": min, "max": max, "pow": pow})
@@ -293,7 +322,6 @@ class Bot:
         h = max(256, min(h, 1024))
         status["step"] = "توليد صورة..."
         url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt) + f"?width={w}&height={h}&nologo=true"
-        # verify
         try:
             urllib.request.urlopen(url, timeout=40).read(1)
         except Exception as e:  # noqa: BLE001
@@ -350,7 +378,6 @@ class Bot:
             text += f"stderr:\n{err}\n"
         if not out and not err:
             text += "(لا يوجد إخراج)"
-        # truncate
         if len(text) > 3000:
             text = text[:3000] + "\n... (truncated)"
         return text
@@ -366,7 +393,6 @@ class Bot:
                 raw = resp.read().decode("utf-8", errors="replace")
         except Exception as e:  # noqa: BLE001
             return f"فشل جلب الرابط: {e}"
-        # strip tags roughly
         import re
         text = re.sub(r"<script.*?</script>", " ", raw, flags=re.S | re.I)
         text = re.sub(r"<style.*?</style>", " ", text, flags=re.S | re.I)
@@ -397,7 +423,6 @@ class Bot:
                 if txt:
                     parts.append(f"- {txt}" + (f" ({u})" if u else ""))
         if not parts:
-            # try topics nested
             for t in (data.get("Results") or [])[:8]:
                 if isinstance(t, dict) and t.get("Text"):
                     parts.append(f"- {t['Text']} ({t.get('FirstURL','')})")
@@ -419,6 +444,68 @@ class Bot:
         if name == "web_search":
             return self.tool_web_search(args, status)
         return f"أداة غير معروفة: {name}"
+
+    # ---------- Approval ----------
+
+    def _next_approval_id(self, chat_id):
+        with self._approval_lock:
+            self._approval_seq += 1
+            return f"{chat_id}_{self._approval_seq}"
+
+    def _preview_args(self, tool_name, args):
+        if tool_name == "run_code":
+            lang = args.get("language", "?")
+            code = str(args.get("code", ""))
+            if len(code) > 400:
+                code = code[:400] + "..."
+            return f"اللغة: {lang}\nالكود:\n{code}"
+        if tool_name == "generate_image":
+            return f"الوصف: {args.get('prompt', '')}"
+        if tool_name == "fetch_url":
+            return f"الرابط: {args.get('url', '')}"
+        if tool_name == "web_search":
+            return f"الاستعلام: {args.get('query', '')}"
+        try:
+            return json.dumps(args, ensure_ascii=False)[:500]
+        except Exception:  # noqa: BLE001
+            return str(args)[:500]
+
+    def request_approval(self, chat_id, tool_name, args, cancel):
+        approval_id = self._next_approval_id(chat_id)
+        ev = threading.Event()
+        info = {"id": approval_id, "event": ev, "decision": None}
+        self.pending_approvals[chat_id] = info
+
+        action, approve_label, emoji = APPROVAL_LABELS.get(
+            tool_name, ("تنفيذ الإجراء", "✅ موافقة", "⚙️")
+        )
+        preview = self._preview_args(tool_name, args)
+        text = f"{emoji} {action}\n\n{preview}\n\nهل توافق على التنفيذ؟"
+        rows = [
+            [btn(approve_label, callback_data=f"appr:{approval_id}:yes", style="success"),
+             btn("❌ رفض", callback_data=f"appr:{approval_id}:no", style="danger")],
+            [btn("⏹️ إلغاء", callback_data=f"appr:{approval_id}:cancel", style="danger")],
+        ]
+        msg_id = self.send_message_id(chat_id, text, reply_markup=kb(rows))
+
+        decided = False
+        while not decided and not cancel.is_set():
+            if ev.wait(1.0):
+                decided = True
+        decision = info.get("decision")
+        try:
+            if msg_id is not None:
+                self.delete_message(chat_id, msg_id)
+        except Exception:  # noqa: BLE001
+            pass
+        self.pending_approvals.pop(chat_id, None)
+
+        if cancel.is_set():
+            return False
+        if decision is None:
+            self.send_message(chat_id, TIMEOUT_AR)
+            return False
+        return decision == "yes"
 
     # ---------- ask AI with tools ----------
 
@@ -477,16 +564,22 @@ class Bot:
 
         status["step"] = "أفكر..."
         max_iters = 6
+        use_tools = True
+        tools_flipped = False
         for _ in range(max_iters):
             if cancel.is_set():
                 return None
-            choice = self._openrouter_call(messages, tools=self.TOOLS_SPEC)
+            tools_arg = self.TOOLS_SPEC if use_tools else None
+            choice = self._openrouter_call(messages, tools=tools_arg)
             if choice is None:
+                if use_tools and not tools_flipped:
+                    use_tools = False
+                    tools_flipped = True
+                    continue
                 return None
             tool_calls = choice.get("tool_calls")
             content = choice.get("content")
-            if tool_calls:
-                # append assistant message with tool_calls
+            if tool_calls and use_tools:
                 messages.append({"role": "assistant", "content": content, "tool_calls": tool_calls})
                 for tc in tool_calls:
                     if cancel.is_set():
@@ -497,8 +590,17 @@ class Bot:
                         args = json.loads(fn.get("arguments") or "{}")
                     except json.JSONDecodeError:
                         args = {}
-                    status["step"] = f"استخدام أداة: {name}..."
-                    result = self.execute_tool(name, args, chat_id, status, cancel)
+                    if name in APPROVAL_REQUIRED:
+                        status["step"] = "بانتظار موافقتك..."
+                        approved = self.request_approval(chat_id, name, args, cancel)
+                        if not approved:
+                            result = "تم رفض/إلغاء الإجراء من المستخدم."
+                        else:
+                            status["step"] = f"استخدام أداة: {name}..."
+                            result = self.execute_tool(name, args, chat_id, status, cancel)
+                    else:
+                        status["step"] = f"استخدام أداة: {name}..."
+                        result = self.execute_tool(name, args, chat_id, status, cancel)
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.get("id"),
@@ -506,9 +608,13 @@ class Bot:
                     })
                 status["step"] = "أفكر..."
                 continue
-            # final text
             if content and str(content).strip():
                 return str(content).strip()
+            # empty final → try dropping tools
+            if use_tools and not tools_flipped:
+                use_tools = False
+                tools_flipped = True
+                continue
             return None
         return None
 
@@ -519,17 +625,49 @@ class Bot:
             self.send_chat_action(chat_id, "typing")
             stop_event.wait(4)
 
+    def _handle_pending_mode(self, chat_id, text, mode):
+        self.user_mode.pop(chat_id, None)
+        if mode == "image":
+            return f"Generate an image of: {text}"
+        if mode == "search":
+            return f"Search the web for: {text}"
+        if mode == "code":
+            lines = text.split("\n", 1)
+            if len(lines) == 2:
+                lang = lines[0].strip().lower()
+                code = lines[1]
+            else:
+                parts = text.split(None, 1)
+                if parts and parts[0].lower() in self._compiler_langs:
+                    lang = parts[0].lower()
+                    code = parts[1] if len(parts) > 1 else ""
+                else:
+                    lang = "python"
+                    code = text
+            if not code.strip():
+                self.send_message(chat_id, "أرسل الكود بعد سطر اللغة. مثال:\n/code python\nprint('hi')")
+                return None
+            return f"Run this {lang} code and show the output:\n```{lang}\n{code}\n```"
+        return text
+
     def handle_message(self, message):
         chat_id = message.get("chat", {}).get("id")
         if chat_id is None:
             return
         text = message.get("text")
         if not isinstance(text, str) or not text.strip():
-            # handle photo/document? keep simple
             self.send_message(chat_id, TEXT_ONLY_AR)
             return
         text = text.strip()
         log.info("Message from chat %s", chat_id)
+
+        # pending mode (choice menu) handling
+        mode = self.user_mode.get(chat_id)
+        if mode and not text.startswith("/"):
+            new_text = self._handle_pending_mode(chat_id, text, mode)
+            if new_text is None:
+                return
+            text = new_text
 
         command = text.split()[0].split("@")[0].lower()
         if command == "/start":
@@ -544,6 +682,7 @@ class Bot:
         if command == "/reset":
             with self.chat_locks[chat_id]:
                 self.history[chat_id].clear()
+            self.user_mode.pop(chat_id, None)
             self.send_message(chat_id, RESET_AR, reply_markup=self.main_menu_kb())
             return
         if command == "/cancel":
@@ -557,13 +696,11 @@ class Bot:
             if not args:
                 self.send_message(chat_id, "استخدم: /image <وصف الصورة>")
                 return
-            # route as a synthetic user message asking to generate image
             text = f"Generate an image of: {args}"
         if command == "/code":
-            # /code <lang>\n<code>
             rest = text[len("/code"):].strip()
             if not rest:
-                self.send_message(chat_id, "استخدم: /code <لغة>\n<الكود>")
+                self.send_message(chat_id, "استخدم: /code <لغة>\\n<الكود>")
                 return
             lines = rest.split("\n", 1)
             lang = lines[0].strip()
@@ -579,7 +716,6 @@ class Bot:
                 return
             text = f"Search the web for: {q}"
 
-        # process with thinking UX
         self.process_chat(chat_id, text)
 
     def process_chat(self, chat_id, text):
@@ -588,12 +724,10 @@ class Bot:
         self.cancel_events[chat_id] = cancel
         self.processing.add(chat_id)
 
-        # typing indicator
         typing_stop = threading.Event()
         typing_thread = threading.Thread(target=self._typing_loop, args=(chat_id, typing_stop), daemon=True)
         typing_thread.start()
 
-        # thinking message
         stop_kb = kb([[btn("⏹️ إيقاف", callback_data=f"stop:{chat_id}", style="danger")]])
         thinking_id = self.send_message_id(chat_id, "⠋ أفكر...", reply_markup=stop_kb)
 
@@ -618,7 +752,7 @@ class Bot:
             if cancel.is_set():
                 break
             frame = frames[i % len(frames)]
-            step = status.get("step", "أ thinker...")
+            step = status.get("step", "أفكر...")
             try:
                 self.edit_message(chat_id, thinking_id, f"{frame} {step}", reply_markup=stop_kb)
             except Exception:  # noqa: BLE001
@@ -655,7 +789,6 @@ class Bot:
             self.processing.discard(chat_id)
             return
 
-        # delete thinking message, send reply
         try:
             self.delete_message(chat_id, thinking_id)
         except Exception:  # noqa: BLE001
@@ -670,13 +803,13 @@ class Bot:
 
     def main_menu_kb(self):
         return kb([
-            [btn("💬 محادثة جديدة", callback_data="menu:new", style="primary"),
-             btn("🔄 إعادة تعيين", callback_data="menu:reset", style="danger")],
-            [btn("🖼️ توليد صورة", callback_data="menu:image", style="success"),
-             btn("💻 تشغيل كود", callback_data="menu:code", style="primary")],
-            [btn("🔍 بحث", callback_data="menu:search", style="primary"),
-             btn("⚙️ إعدادات", callback_data="menu:settings", style="primary")],
-            [btn("❓ مساعدة", callback_data="menu:help", style="primary")],
+            [btn("💬 محادثة", callback_data="menu:chat", style="primary"),
+             btn("🖼️ صورة", callback_data="menu:image", style="success")],
+            [btn("💻 كود", callback_data="menu:code", style="primary"),
+             btn("🔍 بحث", callback_data="menu:search", style="primary")],
+            [btn("🔄 إعادة تعيين", callback_data="menu:reset", style="danger"),
+             btn("❓ مساعدة", callback_data="menu:help", style="primary")],
+            [btn("⚙️ إعدادات", callback_data="menu:settings", style="primary")],
         ])
 
     # ---------- Callback handling ----------
@@ -702,15 +835,37 @@ class Bot:
                 pass
             return
 
+        if data.startswith("appr:"):
+            parts = data.split(":")
+            approval_id = parts[1] if len(parts) > 1 else ""
+            decision_raw = parts[2] if len(parts) > 2 else ""
+            info = self.pending_approvals.get(chat_id)
+            if info and info["id"] == approval_id:
+                mapped = {"yes": "yes", "no": "no", "cancel": "cancel"}.get(decision_raw, "no")
+                info["decision"] = mapped
+                info["event"].set()
+                label = {"yes": "تمت الموافقة", "no": "تم الرفض", "cancel": "تم الإلغاء"}.get(decision_raw, "تم")
+                self.answer_callback(cq_id, label)
+            else:
+                self.answer_callback(cq_id, "انتهت")
+            return
+
+        if data == "menu:chat":
+            self.user_mode.pop(chat_id, None)
+            self.answer_callback(cq_id, "محادثة")
+            self.send_message(chat_id, "💬 أرسل رسالتك.", reply_markup=self.main_menu_kb())
+            return
         if data == "menu:new":
             with self.chat_locks[chat_id]:
                 self.history[chat_id].clear()
+            self.user_mode.pop(chat_id, None)
             self.answer_callback(cq_id, "محادثة جديدة")
             self.send_message(chat_id, "✨ محادثة جديدة. أرسل رسالتك.", reply_markup=self.main_menu_kb())
             return
         if data == "menu:reset":
             with self.chat_locks[chat_id]:
                 self.history[chat_id].clear()
+            self.user_mode.pop(chat_id, None)
             self.answer_callback(cq_id, "تم المسح")
             self.edit_message(chat_id, message_id, RESET_AR, reply_markup=self.main_menu_kb())
             return
@@ -719,16 +874,19 @@ class Bot:
             self.send_message(chat_id, HELP_AR, reply_markup=self.main_menu_kb())
             return
         if data == "menu:image":
-            self.answer_callback(cq_id)
-            self.send_message(chat_id, "أرسل: /image <وصف الصورة>")
+            self.user_mode[chat_id] = "image"
+            self.answer_callback(cq_id, "توليد صورة")
+            self.send_message(chat_id, "🖼️ أرسل وصف الصورة:")
             return
         if data == "menu:code":
-            self.answer_callback(cq_id)
-            self.send_message(chat_id, "أرسل:\n/code <لغة>\n<الكود>")
+            self.user_mode[chat_id] = "code"
+            self.answer_callback(cq_id, "تشغيل كود")
+            self.send_message(chat_id, "💻 أرسل الكود.\nالسطر الأول: اللغة (مثال: python)\nثم الكود.\nمثال:\npython\nprint('hi')")
             return
         if data == "menu:search":
-            self.answer_callback(cq_id)
-            self.send_message(chat_id, "أرسل: /search <استعلام>")
+            self.user_mode[chat_id] = "search"
+            self.answer_callback(cq_id, "بحث")
+            self.send_message(chat_id, "🔍 أرسل استعلام البحث:")
             return
         if data == "menu:settings":
             self.answer_callback(cq_id)
@@ -736,7 +894,8 @@ class Bot:
                 "⚙️ الإعدادات\n\n"
                 f"الذاكرة: آخر {MAX_HISTORY} رسائل\n"
                 f"النماذج: {', '.join(MODELS)}\n"
-                "الأزرار ملونة (Bot API 9.4+)."
+                "الأزرار ملونة (Bot API 9.4+).\n"
+                "الموافقة مطلوبة قبل: صورة، كود، جلب، بحث."
             )
             self.send_message(chat_id, info, reply_markup=self.main_menu_kb())
             return
@@ -747,7 +906,6 @@ class Bot:
 
     def run(self):
         started = time.monotonic()
-        # register commands
         self.tg("setMyCommands", {"commands": [
             {"command": "start", "description": "ترحيب"},
             {"command": "menu", "description": "القائمة الرئيسية"},
