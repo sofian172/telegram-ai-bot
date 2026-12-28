@@ -1,1 +1,107 @@
-__MINIAPP__
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>KAIRO</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --bg:#0f1115; --card:#181c24; --line:#2a3140; --txt:#e8ecf3; --muted:#8b95a7; --acc:#4f8cff; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,sans-serif; background:var(--bg); color:var(--txt); padding:16px; padding-top:max(16px, env(safe-area-inset-top)); padding-bottom:max(16px, env(safe-area-inset-bottom)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button { flex:1; min-width:120px; padding:11px 12px; border-radius:10px; border:1px solid var(--line); background:#222938; color:var(--txt); font-size:14px; cursor:pointer; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+  input, textarea { width:100%; padding:10px; border-radius:10px; border:1px solid var(--line); background:#11151d; color:var(--txt); font-size:14px; margin-top:8px; }
+  #content { min-height:60px; }
+  #content img { max-width:100%; border-radius:10px; }
+  pre { white-space:pre-wrap; word-break:break-word; margin:0; font-size:13px; }
+  #redirect { display:none; text-align:center; padding:40px 16px; }
+</style>
+</head>
+<body>
+  <div id="redirect" class="card">
+    <h1>KAIRO</h1>
+    <p class="muted">هذه الواجهة تعمل داخل Telegram. يتم تحويلك الآن إلى البوت...</p>
+    <a class="muted" href="https://t.me/kairo_agentic_bot">فتح البوت</a>
+  </div>
+  <div id="app">
+    <div class="card">
+      <h1>KAIRO</h1>
+      <div class="muted" id="user">جارٍ التحميل...</div>
+    </div>
+    <div class="card" id="content"></div>
+    <div class="card">
+      <div class="row">
+        <button class="primary" onclick="sendPrompt('الإعدادات')">الإعدادات</button>
+        <button onclick="sendPrompt('لوحة التحكم')">لوحة التحكم</button>
+        <button onclick="sendPrompt('النتائج')">النتائج</button>
+        <button onclick="sendPrompt('الملفات')">الملفات</button>
+      </div>
+      <textarea id="msg" rows="2" placeholder="اكتب طلبك للبوت..."></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" onclick="sendInput()">إرسال</button>
+      </div>
+    </div>
+  </div>
+<script>
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  const inTelegram = !!(tg && tg.initData && String(tg.initData).trim().length > 0);
+
+  if (!inTelegram) {
+    document.getElementById("app").style.display = "none";
+    document.getElementById("redirect").style.display = "block";
+    try { window.location.replace("https://t.me/kairo_agentic_bot"); } catch (e) {}
+  }
+
+  if (tg) {
+    try { tg.ready(); } catch (e) {}
+    try { tg.expand(); } catch (e) {}
+    try { if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes(); } catch (e) {}
+    try { if (typeof tg.requestFullscreen === "function") tg.requestFullscreen(); } catch (e) {}
+  }
+
+  const params = new URLSearchParams(location.search);
+  const title = params.get("t");
+  const data = params.get("d");
+  const userEl = document.getElementById("user");
+  const contentEl = document.getElementById("content");
+  if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
+    const u = tg.initDataUnsafe.user;
+    userEl.textContent = "مرحباً " + (u.first_name || "") + (u.username ? " (@" + u.username + ")" : "");
+  } else {
+    userEl.textContent = "واجهة KAIRO داخل تيليغرام";
+  }
+  function b64decodeUtf8(s) {
+    const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+  if (data) {
+    try {
+      const html = b64decodeUtf8(data);
+      contentEl.innerHTML = html;
+    } catch (e) {
+      contentEl.textContent = "تعذر عرض المحتوى.";
+    }
+  } else if (title) {
+    contentEl.innerHTML = "<h1>" + title.replace(/[<>&]/g, "") + "</h1>";
+  } else {
+    contentEl.innerHTML = "<div class='muted'>اختر من الأزرار أو اكتب طلبك.</div>";
+  }
+  function sendPrompt(text) {
+    if (tg) { tg.sendData(JSON.stringify({ action: "prompt", text: text })); tg.close(); }
+    else { alert(text); }
+  }
+  function sendInput() {
+    const v = document.getElementById("msg").value.trim();
+    if (!v) return;
+    sendPrompt(v);
+  }
+</script>
+</body>
+</html>
