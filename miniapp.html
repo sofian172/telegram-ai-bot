@@ -2,49 +2,85 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>KAIRO</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  :root { --bg:#0f1115; --card:#181c24; --line:#2a3140; --txt:#e8ecf3; --muted:#8b95a7; --acc:#4f8cff; }
+  :root {
+    --bg1:#0b1020; --bg2:#1a1330; --card:rgba(24,28,36,.78);
+    --line:rgba(120,140,180,.22); --txt:#eef2fb; --muted:#9aa6bf;
+    --acc:#5b8def; --acc2:#8a5bff; --ok:#3dd68c;
+  }
   * { box-sizing:border-box; }
-  html, body { height:100%; margin:0; }
-  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,sans-serif; background:var(--bg); color:var(--txt); padding:16px; padding-top:max(16px, env(safe-area-inset-top)); padding-bottom:max(16px, env(safe-area-inset-bottom)); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
-  h1 { font-size:18px; margin:0 0 4px; }
+  html, body { height:100%; width:100%; margin:0; overflow:hidden; }
+  body {
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,sans-serif;
+    color:var(--txt);
+    background:radial-gradient(1200px 800px at 20% -10%, #2a1f55 0%, transparent 60%),
+               radial-gradient(1000px 700px at 100% 100%, #0f2a4a 0%, transparent 55%),
+               linear-gradient(160deg, var(--bg1), var(--bg2));
+    padding:0; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom);
+  }
+  .app {
+    height:100%; height:100dvh; width:100%; display:flex; flex-direction:column;
+    padding:14px; gap:12px; max-width:720px; margin:0 auto;
+  }
+  .card {
+    background:var(--card); border:1px solid var(--line); border-radius:18px;
+    padding:14px 16px; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+    box-shadow:0 8px 24px rgba(0,0,0,.25);
+  }
+  .hero { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .title {
+    font-size:20px; font-weight:700; margin:0;
+    background:linear-gradient(90deg, #9ec5ff, #c9a6ff);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+  }
   .muted { color:var(--muted); font-size:13px; }
+  .content-card { flex:1; min-height:0; overflow:auto; -webkit-overflow-scrolling:touch; }
+  #content { min-height:40px; line-height:1.7; font-size:14px; }
+  #content img { max-width:100%; border-radius:12px; }
+  #content pre { white-space:pre-wrap; word-break:break-word; margin:0; font-size:13px; }
   .row { display:flex; gap:8px; flex-wrap:wrap; }
-  button { flex:1; min-width:120px; padding:11px 12px; border-radius:10px; border:1px solid var(--line); background:#222938; color:var(--txt); font-size:14px; cursor:pointer; }
-  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
-  input, textarea { width:100%; padding:10px; border-radius:10px; border:1px solid var(--line); background:#11151d; color:var(--txt); font-size:14px; margin-top:8px; }
-  #content { min-height:60px; }
-  #content img { max-width:100%; border-radius:10px; }
-  pre { white-space:pre-wrap; word-break:break-word; margin:0; font-size:13px; }
+  button {
+    flex:1; min-width:110px; padding:11px 12px; border-radius:12px;
+    border:1px solid var(--line); background:rgba(34,41,56,.85); color:var(--txt);
+    font-size:14px; cursor:pointer; transition:transform .12s ease, background .12s ease;
+    touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+  }
+  button:active { transform:scale(.98); }
+  button.primary, button.active {
+    background:linear-gradient(135deg, var(--acc), var(--acc2)); border-color:transparent; color:#fff; font-weight:600;
+  }
+  .panel h2 { font-size:16px; margin:0 0 8px; }
+  .panel ul { margin:0; padding-right:18px; line-height:1.9; font-size:14px; }
+  .panel code { background:rgba(255,255,255,.08); padding:1px 6px; border-radius:6px; font-size:13px; }
   #redirect { display:none; text-align:center; padding:40px 16px; }
 </style>
 </head>
 <body>
   <div id="redirect" class="card">
-    <h1>KAIRO</h1>
+    <h1 class="title">KAIRO</h1>
     <p class="muted">هذه الواجهة تعمل داخل Telegram. يتم تحويلك الآن إلى البوت...</p>
     <a class="muted" href="https://t.me/kairo_agentic_bot">فتح البوت</a>
   </div>
-  <div id="app">
-    <div class="card">
-      <h1>KAIRO</h1>
-      <div class="muted" id="user">جارٍ التحميل...</div>
-    </div>
-    <div class="card" id="content"></div>
-    <div class="card">
-      <div class="row">
-        <button class="primary" onclick="sendPrompt('الإعدادات')">الإعدادات</button>
-        <button onclick="sendPrompt('لوحة التحكم')">لوحة التحكم</button>
-        <button onclick="sendPrompt('النتائج')">النتائج</button>
-        <button onclick="sendPrompt('الملفات')">الملفات</button>
+  <div class="app" id="app">
+    <div class="card hero">
+      <div>
+        <h1 class="title">KAIRO</h1>
+        <div class="muted" id="user">جارٍ التحميل...</div>
       </div>
-      <textarea id="msg" rows="2" placeholder="اكتب طلبك للبوت..."></textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="primary" onclick="sendInput()">إرسال</button>
+    </div>
+    <div class="card content-card">
+      <div id="content"></div>
+    </div>
+    <div class="card">
+      <div class="row" id="tabs">
+        <button type="button" data-tab="main" class="primary">المحتوى</button>
+        <button type="button" data-tab="settings">الإعدادات</button>
+        <button type="button" data-tab="dashboard">لوحة التحكم</button>
+        <button type="button" data-tab="results">النتائج</button>
+        <button type="button" data-tab="files">الملفات</button>
       </div>
     </div>
   </div>
@@ -58,11 +94,31 @@
     try { window.location.replace("https://t.me/kairo_agentic_bot"); } catch (e) {}
   }
 
+  function goFullscreen() {
+    if (!tg) return;
+    try { tg.expand(); } catch (e) {}
+    try {
+      if (typeof tg.requestFullscreen === "function" && !tg.isFullscreen) {
+        tg.requestFullscreen();
+      }
+    } catch (e) {}
+  }
+
   if (tg) {
     try { tg.ready(); } catch (e) {}
     try { tg.expand(); } catch (e) {}
     try { if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes(); } catch (e) {}
-    try { if (typeof tg.requestFullscreen === "function") tg.requestFullscreen(); } catch (e) {}
+    goFullscreen();
+    try { tg.setHeaderColor("#0b1020"); } catch (e) {}
+    try { tg.setBackgroundColor("#0b1020"); } catch (e) {}
+    try {
+      tg.onEvent("fullscreenChanged", function () {
+        if (tg.isFullscreen === false) { /* stay stable; do not close */ }
+      });
+    } catch (e) {}
+    document.addEventListener("pointerdown", function once() {
+      goFullscreen();
+    }, { once: true });
   }
 
   const params = new URLSearchParams(location.search);
@@ -76,32 +132,58 @@
   } else {
     userEl.textContent = "واجهة KAIRO داخل تيليغرام";
   }
+
   function b64decodeUtf8(s) {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
     const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
     return new TextDecoder().decode(bytes);
   }
-  if (data) {
-    try {
-      const html = b64decodeUtf8(data);
-      contentEl.innerHTML = html;
-    } catch (e) {
-      contentEl.textContent = "تعذر عرض المحتوى.";
+
+  const mainHTML = (function () {
+    if (data) {
+      try { return b64decodeUtf8(data); }
+      catch (e) { return "<div class='muted'>تعذر عرض المحتوى.</div>"; }
     }
-  } else if (title) {
-    contentEl.innerHTML = "<h1>" + title.replace(/[<>&]/g, "") + "</h1>";
-  } else {
-    contentEl.innerHTML = "<div class='muted'>اختر من الأزرار أو اكتب طلبك.</div>";
+    if (title) return "<h1>" + title.replace(/[<>&]/g, "") + "</h1>";
+    return "<div class='muted'>اختر من الأزرار بالأسفل.</div>";
+  })();
+
+  const panels = {
+    main: mainHTML,
+    settings: "<div class='panel'><h2>الإعدادات</h2>" +
+      "<ul><li><code>/settings</code> — الإعدادات</li>" +
+      "<li><code>/models</code> — النماذج</li>" +
+      "<li><code>/language</code> — اللغة</li>" +
+      "<li><code>/length</code> — طول الرد</li>" +
+      "<li><code>/approval</code> — الصلاحيات</li>" +
+      "<li><code>/prompt</code> — تخصيص الشخصية</li>" +
+      "<li><code>/clear</code> — مسح الذاكرة</li></ul></div>",
+    dashboard: "<div class='panel'><h2>لوحة التحكم</h2>" +
+      "<p class='muted'>تحكم البوت متاح داخل محادثة تيليغرام. هذه الصفحة للعرض فقط.</p></div>",
+    results: "<div class='panel'><h2>النتائج</h2>" +
+      "<p class='muted'>تظهر النتائج في محادثة البوت.</p></div>",
+    files: "<div class='panel'><h2>الملفات</h2>" +
+      "<p class='muted'>تُرسل الملفات في محادثة البوت.</p></div>"
+  };
+
+  function showTab(name) {
+    contentEl.innerHTML = panels[name] || panels.main;
+    document.querySelectorAll("#tabs button").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tab") === name);
+      b.classList.toggle("primary", b.getAttribute("data-tab") === name);
+    });
+    contentEl.scrollTop = 0;
   }
-  function sendPrompt(text) {
-    if (tg) { tg.sendData(JSON.stringify({ action: "prompt", text: text })); tg.close(); }
-    else { alert(text); }
-  }
-  function sendInput() {
-    const v = document.getElementById("msg").value.trim();
-    if (!v) return;
-    sendPrompt(v);
-  }
+
+  document.querySelectorAll("#tabs button").forEach(function (b) {
+    b.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      showTab(b.getAttribute("data-tab"));
+    });
+  });
+
+  showTab("main");
 </script>
 </body>
 </html>
