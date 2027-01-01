@@ -1,0 +1,84 @@
+name: Kairo Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: "Path in the repository to build (e.g. builds/123/my-app)"
+        required: true
+      command:
+        description: "Optional build command (default: auto-detect package.json / requirements.txt / Makefile)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build project
+        env:
+          PROJECT_PATH: ${{ inputs.project_path }}
+          BUILD_COMMAND: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_PATH"
+          if [ -n "$BUILD_COMMAND" ]; then
+            bash -lc "$BUILD_COMMAND"
+          elif [ -f package.json ]; then
+            npm install --no-audit --no-fund
+            if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts.build ? 0 : 1)"; then
+              npm run build
+            fi
+          elif [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          elif [ -f Makefile ]; then
+            make
+          else
+            echo "No build config detected; packaging source files."
+          fi
+
+      - name: Collect output
+        env:
+          PROJECT_PATH: ${{ inputs.project_path }}
+        run: |
+          set -euo pipefail
+          OUT=".kairo_out"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          if [ -d "$PROJECT_PATH/dist" ]; then
+            cp -r "$PROJECT_PATH/dist/." "$OUT/"
+          elif [ -d "$PROJECT_PATH/build" ]; then
+            cp -r "$PROJECT_PATH/build/." "$OUT/"
+          elif [ -d "$PROJECT_PATH/public" ] && [ -f "$PROJECT_PATH/package.json" ]; then
+            cp -r "$PROJECT_PATH/public/." "$OUT/"
+          else
+            mkdir -p "$OUT/src"
+            cp -r "$PROJECT_PATH/." "$OUT/src/"
+            rm -rf "$OUT/src/node_modules" "$OUT/src/.git" "$OUT/src/__pycache__"
+          fi
+          find "$OUT" -type f | head -50
+
+      - name: Upload output artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kairo-output
+          path: .kairo_out
+          if-no-files-found: error
+          retention-days: 3
