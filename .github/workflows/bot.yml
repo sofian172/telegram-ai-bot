@@ -2,7 +2,8 @@ name: Telegram AI Bot
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    # Every 5 hours: keeps a successor run queued so the bot never goes offline.
+    - cron: "0 */5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -11,7 +12,8 @@ permissions:
 
 concurrency:
   group: telegram-ai-bot
-  cancel-in-progress: true
+  # Never cancel the running bot; queue the next run so it starts right after.
+  cancel-in-progress: false
 
 jobs:
   run-bot:
@@ -36,4 +38,12 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          # GitHub login (device flow). Optional: use your own OAuth App client id.
+          GITHUB_OAUTH_CLIENT_ID: ${{ secrets.GITHUB_OAUTH_CLIENT_ID }}
+          # Optional PAT with actions:write so a run can queue the next run (zero downtime).
+          # If empty, the connected user's GitHub token is used instead.
+          KAIRO_DISPATCH_TOKEN: ${{ secrets.KAIRO_DISPATCH_TOKEN }}
+          # 5h45m per run; before exiting the bot queues the next run to stay online 24/7.
+          MAX_RUN_SECONDS: "20700"
+          AUTO_RESTART: "1"
         run: python -u bot.py
