@@ -1,0 +1,13 @@
+name: diag
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sL -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/sofian172/telegram-ai-bot/actions/jobs/164973563224/logs" -o /tmp/job.log
+          wc -c /tmp/job.log
+          grep -aiE "github|state|WARN|ERROR|Message from|Reply from|HTTP" /tmp/job.log | tail -250
